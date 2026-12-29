@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.4.0/model-viewer.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#050b14;color:#cfefff;font-family:sans-serif;height:100vh;display:flex;flex-direction:column}
+#viewer{height:40vh;background:#0a1624}
+model-viewer{width:100%;height:100%}
+#log{flex:1;overflow:auto;padding:10px;font-size:15px;white-space:pre-wrap}
+.you{color:#9ad;margin-top:8px}
+.jarvis{color:#6df;margin-top:8px}
+#bar{display:flex;gap:6px;padding:8px;background:#0a1624}
+input{flex:1;font-size:16px;padding:10px;border-radius:8px;border:1px solid #234;background:#02060d;color:#cfefff;min-width:0}
+button{font-size:16px;padding:10px 12px;border-radius:8px;border:0;background:#1a6fb0;color:#fff}
+</style>
+</head>
+<body>
+<div id="viewer">
+  <model-viewer id="mv" src="https://modelviewer.dev/shared-assets/models/Astronaut.glb"
+    camera-controls auto-rotate ar ar-modes="scene-viewer quick-look webxr" shadow-intensity="1"></model-viewer>
+</div>
+<div id="log">Jarvis online. Type or tap the mic.
+Commands:
+- 3d &lt;link to .glb&gt; loads a 3D model (tap AR to place it in your room)
+- open &lt;url&gt;
+- search &lt;topic&gt;
+- demo newton (needs the earlier file saved as newton.html)
+- key (set your API key)</div>
+<div id="bar">
+  <input id="txt" placeholder="Ask Jarvis...">
+  <button id="mic">🎤</button>
+  <button id="send">Send</button>
+  <button id="key">🔑</button>
+</div>
+<script>
+const MODEL = "gemini-2.5-flash"; // if you get a "model not found" error, try "gemini-2.0-flash"
+let apiKey = localStorage.getItem("gemini_key") || "";
+const log = document.getElementById("log");
+const txt = document.getElementById("txt");
+const mv = document.getElementById("mv");
+let history = [];
+
+function say(who, text) {
+  const p = document.createElement("div");
+  p.className = who === "You" ? "you" : "jarvis";
+  p.textContent = who + ": " + text;
+  log.appendChild(p);
+  log.scrollTop = log.scrollHeight;
+}
+
+function speak(s) {
+  speechSynthesis.cancel();
+  speechSynthesis.speak(new SpeechSynthesisUtterance(s));
+}
+
+function setKey() {
+  const k = prompt("Paste your free Gemini API key from aistudio.google.com:", apiKey);
+  if (k) {
+    apiKey = k.trim();
+    localStorage.setItem("gemini_key", apiKey);
+    say("Jarvis", "Key saved.");
+  }
+}
+
+async function askAI(text) {
+  if (!apiKey) { setKey(); if (!apiKey) return "No key set."; }
+  history.push({ role: "user", parts: [{ text }] });
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${apiKey}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: "You are Jarvis, a helpful, witty assistant. Keep answers clear and short. Use up-to-date search results when needed and mention sources." }] },
+      contents: history,
+      tools: [{ google_search: {} }]
+    })
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    history.pop();
+    return "Error: " + (data.error?.message || res.status);
+  }
+  const reply = data.candidates?.[0]?.content?.parts?.map(p => p.text).join("") || "No answer.";
+  history.push({ role: "model", parts: [{ text: reply }] });
+  return reply;
+}
+
+async function handle(input) {
+  const t = input.trim();
+  const lower = t.toLowerCase();
+  if (!t) return;
+  say("You", t);
+  let m;
+
+  if (m = t.match(/^3d\s+(https?:\/\/\S+\.glb)/i)) {
+    mv.src = m[1];
+    return say("Jarvis", "Model loaded. Tap the AR button to place it in your room.");
+  }
+  if (lower.startsWith("3d ")) {
+    return say("Jarvis", "Paste a link ending in .glb, for example from sketchfab.com or poly.pizza.");
+  }
+  if (m = t.match(/^open\s+(https?:\/\/\S+)/i)) {
+    window.open(m[1], "_blank");
+    return say("Jarvis", "Opening.");
+  }
+  if (lower.startsWith("search ")) {
+    window.open("https://www.google.com/search?q=" + encodeURIComponent(t.slice(7)), "_blank");
+    return say("Jarvis", "Searching.");
+  }
+  if (lower === "demo newton") {
+    location.href = "newton.html";
+    return;
+  }
+  if (lower === "key") return setKey();
+
+  const reply = await askAI(t);
+  say("Jarvis", reply);
+  speak(reply);
+}
+
+document.getElementById("send").onclick = () => {
+  const v = txt.value;
+  txt.value = "";
+  handle(v);
+};
+txt.onkeydown = e => { if (e.key === "Enter") document.getElementById("send").click(); };
+document.getElementById("key").onclick = setKey;
+
+document.getElementById("mic").onclick = () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return say("Jarvis", "Voice isn't supported here. Use Chrome.");
+  const r = new SR();
+  r.lang = "en-IN"; // change to "hi-IN" for Hindi
+  r.onresult = e => handle(e.results[0][0].transcript);
+  r.onerror = () => say("Jarvis", "I couldn't hear that.");
+  r.start();
+};
+</script>
+</body>
+</html>
